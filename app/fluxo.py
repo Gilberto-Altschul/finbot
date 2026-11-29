@@ -466,6 +466,11 @@ def para_painel(proj: dict | None, hoje: date | None = None) -> dict:
                           "chave": _chave_evento(e.descricao) if tipo in ("entrada", "conta") else ""})
         dias.append({"data": dia.isoformat(), "saldo": saldo, "eventos": itens})
         serie.append({"data": dia.isoformat(), "saldo": saldo})
+    # O "menor ponto" do aviso quase nunca cai num dia com evento (é o dia antes do salário): mostra-o na lista também,
+    # para o número do aviso aparecer igual no detalhe.
+    if proj["minimo"] < 0 and proj["data_minimo"].isoformat() not in {d["data"] for d in dias}:
+        dias.append({"data": proj["data_minimo"].isoformat(), "saldo": proj["minimo"], "eventos": [], "fundo": True})
+        dias.sort(key=lambda d: d["data"])
     serie.append({"data": proj["fim"].isoformat(), "saldo": proj["saldo_final"]})
     gasto_dia = round(proj["saldo_inicial"] + entradas - contas - proj["saldo_final"], 2)
     return {
