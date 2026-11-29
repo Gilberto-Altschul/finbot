@@ -343,8 +343,10 @@ def projetar(saldo_inicial: float, eventos: list[Evento], hoje: date, dias: int,
     linhas = []
     minimo, data_min, primeiro_neg = saldo, hoje, (hoje if saldo < 0 else None)
 
-    def avancar(ate: date) -> None:
-        """Gasta o ritmo diário de `anterior` até `ate`; marca o 1º dia negativo se o saldo acabar no meio."""
+    def avancar(ate: date, fechando: bool = False) -> None:
+        """Gasta o ritmo diário de `anterior` até `ate`; marca o 1º dia negativo se o saldo acabar no meio.
+        O mínimo do dia `ate` só é medido depois das entradas dele (o salário do dia paga o gasto do dia);
+        no último trecho (`fechando`) não há mais entradas, então o dia final conta."""
         nonlocal saldo, minimo, data_min, primeiro_neg, anterior
         gap = (ate - anterior).days
         if tem_ritmo and gap > 0:
@@ -353,9 +355,9 @@ def projetar(saldo_inicial: float, eventos: list[Evento], hoje: date, dias: int,
                 saldo -= gasto(dia)
                 if primeiro_neg is None and saldo < 0:
                     primeiro_neg = dia
+                if (dia < ate or fechando) and round(saldo, 2) < minimo:
+                    minimo, data_min = round(saldo, 2), dia
             saldo = round(saldo, 2)
-            if saldo < minimo:
-                minimo, data_min = saldo, ate
         anterior = ate
 
     for dia in sorted(por_dia):
@@ -369,7 +371,7 @@ def projetar(saldo_inicial: float, eventos: list[Evento], hoje: date, dias: int,
             minimo, data_min = saldo, dia
         if saldo < 0 and primeiro_neg is None:
             primeiro_neg = dia
-    avancar(fim)
+    avancar(fim, fechando=True)
     return {"saldo_inicial": round(saldo_inicial, 2), "dias": linhas, "minimo": minimo, "data_minimo": data_min,
             "primeiro_negativo": primeiro_neg, "falta": round(-minimo, 2) if minimo < 0 else 0.0,
             "saldo_final": saldo, "fim": fim, "ritmo": round(media, 2),
