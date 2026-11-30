@@ -25,6 +25,27 @@ logger = logging.getLogger(__name__)
 JANELA_TRAS_DIAS = 120   # padrão; conta corrente pode mudar com FINBOT_JANELA_DIAS (cartão nunca fica abaixo disto)
 
 
+def _limpar_creditos_futuros(user_phone: str, rows: list[dict]) -> None:
+    """Remove a linha futura que o banco listava (ex.: salário de 30/11) quando o mesmo crédito chega de verdade
+    antes, com outro id (28/11). Sem isso a renda é contada duas vezes. Nunca derruba a sincronização."""
+    try:
+        from app import creditos_futuros as cf
+        novas = [r for r in rows if r.get("transaction_type") == "income" and r.get("payment_method") != "credito"]
+        if not novas:
+            return
+        hoje = cf.hoje_sp()
+        res = (db.get_db().table("finbot_expenses")
+               .select("id, amount, purchase_date, payment_method, pluggy_transaction_id, description")
+               .ilike("user_phone", db._q(user_phone)).eq("transaction_type", "income")
+               .gte("purchase_date", hoje.isoformat()).limit(200).execute())
+        ids = cf.ids_duplicados(novas, [r for r in (res.data or []) if r.get("pluggy_transaction_id")], hoje)
+        if ids:
+            db.get_db().table("finbot_expenses").delete().in_("id", ids).execute()
+            logger.info(f"Crédito futuro duplicado removido ({len(ids)}): o valor já foi recebido antes da data agendada.")
+    except Exception as e:
+        logger.warning(f"Não consegui checar créditos futuros duplicados ({e}).")
+
+
 def _cartao_historico_completo(user_phone: str) -> bool:
     """Por padrão TODOS (inclusive o dono) importam do cartão só a última fatura fechada + a aberta + parcelas
     futuras. Só o dono, com FINBOT_CARTAO_HISTORICO=1, importa também as faturas mais antigas da janela."""
@@ -825,6 +846,12 @@ class PluggyService:
                 row["installment_total"] = installment_total_final
             if subcategory_id:
                 row["subcategory_id"] = subcategory_id
+            if row["transaction_type"] == "income" and row["payment_method"] != "credito":
+                from app import creditos_futuros as cf
+                if row["purchase_date"] and row["purchase_date"] > cf.hoje_sp().isoformat():
+                    # Crédito agendado (salário, INSS): o banco pode pagar antes e com outro id/descrição, e aí ficariam
+                    # dois lançamentos. Só entra quando a data chega; o Fluxo projeta pela recorrência.
+                    continue
             rows.append(row)
             
         # Cartão (por padrão de todos, inclusive o dono): só entra o que ainda pesa em fatura aberta/futura (inclui parcelas
@@ -847,6 +874,8 @@ class PluggyService:
                 rows = fat.aplicar_piso_fatura(rows, piso)
                 if len(rows) != antes:
                     logger.info(f"Cartão {account_id}: {antes - len(rows)} lançamento(s) de faturas anteriores a {piso} não importados.")
+
+        _limpar_creditos_futuros(user_phone, rows)
 
         # Contar ANTES: inserir_gastos_em_lote criptografa user_phone dentro das rows.
         n_revisar = sum(1 for r in rows if r["review_status"] == "revisar")
