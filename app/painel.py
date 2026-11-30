@@ -1321,6 +1321,9 @@ const vistas={
   let marcas='';
   const fat=new Set(d.dias.filter(x=>x.eventos.some(e=>e.tipo==='fatura')).map(x=>x.data));
   S.forEach(x=>{if(fat.has(x.data))marcas+='<circle cx="'+X(x.data).toFixed(1)+'" cy="'+Y(x.saldo).toFixed(1)+'" r="3" fill="#FFB45C" stroke="#081226" stroke-width="1"/>'});
+  const pf=S.filter(x=>fat.has(x.data)&&x.saldo<0&&x.data!==d.data_minimo).sort((a,b)=>a.saldo-b.saldo)[0];
+  if(pf){const fx=X(pf.data),fy=Y(pf.saldo);
+   marcas+='<text x="'+(fx>W*0.6?fx-7:fx+7).toFixed(1)+'" y="'+(fy+4).toFixed(1)+'" text-anchor="'+(fx>W*0.6?'end':'start')+'" style="fill:#FFB45C;font-weight:700">'+dm(pf.data)+' · '+cm(pf.saldo)+'</text>'}
   if(hi>0&&hi>d.saldo_inicial)marcas+='<text x="'+P+'" y="'+(Y(hi)-4).toFixed(1)+'">'+cm(hi)+'</text>';
   if(d.minimo<0||d.minimo<d.saldo_inicial){const mx=X(d.data_minimo),my=Y(d.minimo);
    marcas+='<circle cx="'+mx.toFixed(1)+'" cy="'+my.toFixed(1)+'" r="4" fill="#FF8A7A" stroke="#081226" stroke-width="1.5"/>'+
