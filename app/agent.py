@@ -472,7 +472,7 @@ async def _classify(message: str, user_phone: str) -> dict | None:
                             if y < 100: y += 2000
                             args_receita["data"] = f"{y}-{mo:02d}-{d:02d}"
                     except: pass
-                return {"tool": "registrar_receita", "args_receita": args_receita}
+                return {"tool": "registrar_receita", "args": args_receita}
 
             cat, sub = await categorizar_gasto_hibrido(user_phone, desc_raw)
             cat, sub = traduzir(cat, sub)   # só sai nome da taxonomia v2 (sem pergunta: comer fora é sempre Alimentação)
