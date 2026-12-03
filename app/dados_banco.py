@@ -851,6 +851,31 @@ def fluxo_projecao(user_phone: str, dias: int = 30) -> dict | None:
     return fluxo_mod.projetar(saldo, eventos, hoje, dias, ritmo)
 
 
+def receitas_previstas_do_mes(user_phone: str, hoje: date | None = None) -> float:
+    """Entradas que ainda devem cair até o fim do mês (salário, adiantamento, INSS...), pela mesma detecção do Fluxo.
+    Soma à receita realizada para a base da regra 50/30/20 do mês em andamento. Se o salário já entrou, o Fluxo não o
+    prevê de novo. Entrada que, pela competência (FINFLOW_RECEITA_CORTE), conta no mês seguinte fica de fora."""
+    try:
+        hoje = hoje or hoje_local()
+        fim_mes = date(hoje.year, hoje.month, monthrange(hoje.year, hoje.month)[1])
+        restam = (fim_mes - hoje).days
+        receitas, ign_lista = _paralelo(lambda: _receitas_recentes(user_phone, hoje),
+                                        lambda: db.fluxo_ignorados(user_phone))
+        from app import competencia as comp
+        corte = comp.corte_de(user_phone)
+        total = 0.0
+        for e in fluxo_mod.entradas_recorrentes(receitas, hoje, restam, _mapa_ignorados(ign_lista)):
+            if e.valor <= 0 or e.data > fim_mes:
+                continue
+            if corte and comp.competencia(e.data.isoformat(), corte):
+                continue
+            total += e.valor
+        return round(total, 2)
+    except Exception as e:
+        logger.warning(f"Receitas previstas indisponíveis: {e}")
+        return 0.0
+
+
 def fluxo_caixa(user_phone: str, dias: int = 30) -> str:
     """O mesmo fluxo, como texto do WhatsApp."""
     proj = fluxo_projecao(user_phone, dias)

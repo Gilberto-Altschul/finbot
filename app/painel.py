@@ -380,9 +380,16 @@ _REGRA_PADRAO = {
 _REGRA_GRUPOS = (("nec", "Necessidades", 50), ("des", "Desejos", 30), ("pou", "Poupança e dívidas", 20))
 
 
-def regra_50_30_20(receitas: float, cats: list[dict], ajustes: dict[str, str], parcial: bool) -> dict | None:
-    """Quanto da renda foi para necessidades, desejos e poupança/dívidas (a poupança é o que sobrou: pode ser negativa)."""
-    if not receitas or receitas <= 0:
+def regra_50_30_20(receitas: float, cats: list[dict], ajustes: dict[str, str], parcial: bool,
+                   a_receber: float = 0.0) -> dict | None:
+    """Quanto da renda foi para necessidades, desejos e poupança/dívidas (a poupança é o que sobrou: pode ser negativa).
+
+    Mês em andamento: a base é a renda PREVISTA do mês = o que já entrou + o que ainda deve entrar (`a_receber`, as
+    entradas recorrentes que o Fluxo projeta até o fim do mês). Assim o percentual não oscila com o dia do salário."""
+    recebido = round(receitas or 0.0, 2)
+    a_receber = round(max(0.0, a_receber or 0.0), 2) if parcial else 0.0
+    receitas = round(recebido + a_receber, 2)
+    if receitas <= 0:
         return None
     soma = {"nec": 0.0, "des": 0.0, "pou": 0.0}
     lista: dict[str, list[dict]] = {"nec": [], "des": []}
@@ -404,6 +411,7 @@ def regra_50_30_20(receitas: float, cats: list[dict], ajustes: dict[str, str], p
                        "situacao": "ok" if ok else ("abaixo" if gid == "pou" else "acima"),
                        "cats": sorted(lista.get(gid, []), key=lambda x: -x["gasto"])})
     return {"renda": round(receitas, 2), "parcial": parcial, "grupos": grupos,
+            "recebido": recebido, "a_receber": a_receber, "prevista": a_receber > 0,
             "dividas": round(soma["pou"], 2),
             "falta": max(0, round(receitas * 0.2 - pou)),
             "excesso_nec": max(0, round(nec - receitas * 0.5)), "excesso_des": max(0, round(des - receitas * 0.3))}
@@ -442,6 +450,13 @@ def dados_resumo(user_phone: str, hoje: date | None = None, mes: str | None = No
         except Exception:
             return 0.0, 0, {}       # Previstas (parcelas que o banco ainda não postou) contam como lançadas, como no WhatsApp
 
+    def _receitas_a_receber():
+        try:
+            from app import dados_banco as dbk
+            return dbk.receitas_previstas_do_mes(user_phone, hoje)
+        except Exception:
+            return 0.0      # sem previsão, a base volta a ser só o que já entrou
+
     # As consultas são independentes: rodam juntas (o tempo vira o da mais lenta, não a soma).
     with ThreadPoolExecutor(max_workers=8) as ex:
         f_desp = ex.submit(db.linhas_gastos_periodo, user_phone, ini.isoformat(), fim.isoformat())
@@ -452,6 +467,7 @@ def dados_resumo(user_phone: str, hoje: date | None = None, mes: str | None = No
         f_orc = ex.submit(db.get_all_budgets, user_phone, mes)
         f_grupos = ex.submit(db.regra_grupos, user_phone)
         f_prev = ex.submit(_previstas) if usa_previstas_atual else None
+        f_rec_prev = ex.submit(_receitas_a_receber) if e_atual and not filtrado else None
         f_serie = ex.submit(db.linhas_movimentos_periodo, user_phone,
                             _limites_mes(_mes_somado(hoje.strftime("%Y-%m"), -(_MESES_SERIE - 1)))[0].isoformat(),
                             _limites_mes(hoje.strftime("%Y-%m"))[1].isoformat())
@@ -462,6 +478,7 @@ def dados_resumo(user_phone: str, hoje: date | None = None, mes: str | None = No
         prev_total, prev_cat = (prev_atual, prev_cat_atual) if e_atual else (0.0, {})
         linhas_serie = f_serie.result()
         ajustes_regra = f_grupos.result()
+        a_receber = f_rec_prev.result() if f_rec_prev else 0.0
 
     por_cat: dict[str, float] = {}
     for r in desp:
@@ -511,7 +528,7 @@ def dados_resumo(user_phone: str, hoje: date | None = None, mes: str | None = No
             "saldo": None if filtrado else round(receitas - gastos, 2),
             "previstas": prev_total, "gastos_realizados": gastos_realizados,
             "demonstracao": demo.eh_telefone_demo(user_phone), "categorias": cats, "editavel": bool(e_atual and not filtrado),
-            "regra": None if filtrado else regra_50_30_20(receitas, cats, ajustes_regra, e_atual),
+            "regra": None if filtrado else regra_50_30_20(receitas, cats, ajustes_regra, e_atual, a_receber),
             "filtros": {"mes": mes, "banco": banco or "", "tipo": tipo or ""},
             "meses": meses, "bancos": sorted(opcoes), "comparacao": comparacao,
             "por_banco": por_banco, "por_tipo": por_tipo,
@@ -1210,22 +1227,23 @@ function pintaRegra(d){const alvo=document.getElementById('regra');if(!alvo)retu
  const bm=v=>(v<0?'−':'')+brl(Math.abs(v)),COR={nec:'var(--vt)',des:'var(--farol)',pou:'var(--agua)'};
  const totalGasto=r.grupos[0].valor+r.grupos[1].valor,base=Math.max(r.renda,totalGasto);
  const pcs=r.grupos.map(g=>g.id==='pou'?Math.max(0,g.valor):g.valor).map(v=>(v/base*100).toFixed(2));
+ const rr=r.prevista?'da renda prevista':'da renda';
  const aria='Distribuição da renda: '+r.grupos.map(g=>g.nome+' '+g.pct+'%').join(', ');
  const rot={ok:'Na meta',acima:'Acima da meta',abaixo:'Abaixo da meta'};
  const pou=r.grupos[2];let dica;
- if(pou.valor<0)dica='Os gastos passaram da renda em '+bm(-pou.valor)+' neste mês.';
+ if(pou.valor<0)dica=(r.prevista?'Os gastos já passam da renda prevista em ':'Os gastos passaram da renda em ')+bm(-pou.valor)+' neste mês.';
  else if(r.falta>0){dica='Para chegar a 20% de poupança, faltam '+bm(r.falta)+' por mês.';const ex=[];if(r.excesso_nec>0)ex.push('Necessidades estão '+bm(r.excesso_nec)+' acima da meta');if(r.excesso_des>0)ex.push('desejos '+bm(r.excesso_des));if(ex.length)dica+=' '+ex.join(' e ')+'.'}
  else dica='Você guardou '+pou.pct+'% da renda, acima da meta de 20%.';
  if(r.parcial)dica+=' Mês em andamento: os percentuais ainda vão mudar até o fim do mês.';
  const grupos=r.grupos.map(g=>{const aberto=RG_ABERTO===g.id,exp=g.id!=='pou'&&g.cats.length>0;
   const cab='<button type="button" class="rgh" data-g="'+g.id+'"'+(exp?' aria-expanded="'+aberto+'"':' disabled')+'><span class="rgl"><span class="rgn"><i style="background:'+COR[g.id]+'"></i>'+esc(g.nome)+'</span><span class="rgp '+g.situacao+'">'+rot[g.situacao]+'</span></span>'+
    '<span class="rgt"><i style="width:'+Math.max(0,Math.min(100,g.pct))+'%;background:'+COR[g.id]+'"></i><b style="left:'+g.meta+'%"></b></span>'+
-   '<span class="rgv"><span><b>'+g.pct+'%</b> <em>da renda · meta '+g.meta+'%</em></span><span style="font-weight:600">'+bm(g.valor)+(exp?' <span aria-hidden="true" style="color:var(--vt)">'+(aberto?'▴':'▾')+'</span>':'')+'</span></span></button>';
+   '<span class="rgv"><span><b>'+g.pct+'%</b> <em>'+rr+' · meta '+g.meta+'%</em></span><span style="font-weight:600">'+bm(g.valor)+(exp?' <span aria-hidden="true" style="color:var(--vt)">'+(aberto?'▴':'▾')+'</span>':'')+'</span></span></button>';
   const extra=g.id==='pou'&&r.dividas>0?'<div class="mut" style="font-size:12px">Inclui '+brl(r.dividas)+' de Dívidas e Financiamentos.</div>':'';
   const lista=aberto&&exp?'<div class="rgc">'+g.cats.map(c=>{const t=RG_TROCA===c.chave;return '<div><div class="li"><span>'+esc(c.nome)+'</span><span style="display:inline-flex;align-items:center;gap:4px"><b style="font-weight:600">'+brl(c.gasto)+'</b><button type="button" class="tr" data-tr="'+esc(c.chave)+'" aria-label="Mudar o grupo de '+esc(c.nome)+'">Mudar grupo</button></span></div>'+
    (t?'<div class="ps"><button type="button" class="chp" data-mv="nec" data-ch="'+esc(c.chave)+'" data-nm="'+esc(c.nome)+'" aria-pressed="'+(g.id==='nec')+'">Necessidades</button><button type="button" class="chp" data-mv="des" data-ch="'+esc(c.chave)+'" data-nm="'+esc(c.nome)+'" aria-pressed="'+(g.id==='des')+'">Desejos</button></div>':'')+'</div>'}).join('')+'</div>':'';
   return '<div class="rgg">'+cab+extra+lista+'</div>'}).join('');
- alvo.innerHTML='<section class="card rg" aria-label="Regra 50/30/20"><div><h2>Regra 50/30/20</h2><div class="mut" style="font-size:14px">Para onde foi cada R$ 100 que entrou.</div></div>'+
+ alvo.innerHTML='<section class="card rg" aria-label="Regra 50/30/20"><div><h2>Regra 50/30/20</h2><div class="mut" style="font-size:14px">'+(r.prevista?'Sobre a renda prevista do mês: '+brl(r.renda)+' ('+brl(r.recebido)+' já entrou, '+brl(r.a_receber)+' a receber).':'Para onde foi cada R$ 100 que entrou.')+'</div></div>'+
   '<div class="rgbar" role="img" aria-label="'+esc(aria)+'">'+['nec','des','pou'].map((id,i)=>'<i style="width:'+pcs[i]+'%;background:'+COR[id]+'"></i>').join('')+'</div>'+grupos+
   '<div class="rgdica" role="note">'+esc(dica)+'</div><div class="mut" style="font-size:12px;line-height:1.4">Referência: 50% para necessidades, 30% para desejos e 20% para poupar ou quitar dívidas. A poupança é o que sobrou da renda no mês e pode ficar negativa. Toque num grupo para ver as categorias e mudar de grupo.</div></section>';
  alvo.querySelectorAll('button.rgh:not([disabled])').forEach(b=>b.onclick=()=>{RG_ABERTO=RG_ABERTO===b.dataset.g?null:b.dataset.g;RG_TROCA=null;pintaRegra(RG_D)});
