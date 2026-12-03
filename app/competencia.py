@@ -5,9 +5,11 @@
 # (`purchase_date`) continua igual, então o Fluxo (que detecta entradas pela data real) e o extrato não mudam.
 #
 # Configuração (variável de ambiente, sem SQL; só vale para quem está listado):
-#   FINFLOW_RECEITA_CORTE=0373fa8f1a099c9c:28
+#   FINFLOW_RECEITA_CORTE=0373fa8f1a099c9c:25
 #   (chave do usuário = os 16 caracteres do diag_resumo/diag_painel; vários separados por vírgula ou ponto e vírgula)
-#   Receita de "Salário e Pró-labore" recebida a partir do dia 28 conta no dia 1º do mês seguinte.
+#   Receita de "Salário e Pró-labore" recebida a partir do dia 25 conta no dia 1º do mês seguinte.
+#   Por que 25 e não 28: salário do "fim do mês" pode ser antecipado por fim de semana/feriado (ex.: fev/2027,
+#   dia 28 é domingo e o pagamento sai na sexta, 26). Com corte 28 esse mês ficaria com dois salários e o seguinte sem.
 #   Dia maior que o último do mês vale o último dia (ex.: 31 = "último dia do mês"). Para desfazer: apague a variável.
 import os
 import re
