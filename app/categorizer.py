@@ -35,7 +35,7 @@ def _certeza(valor) -> float | None:
 # Termos curtos que viram falso positivo quando buscados como pedaço de outra palavra:
 # 'cea' em "mercearia", 'amil' em "família", 'bar' em "Barbosa"/"Barra"/"Barueri", 'pub' em "publicidade".
 # Só estes exigem palavra inteira; os demais (ex.: 'cafe' em "cafeteria") continuam por substring.
-_PALAVRA_INTEIRA = {"bar", "pub", "cea", "amil"}
+_PALAVRA_INTEIRA = {"bar", "pub", "cea", "amil", "posto"}   # "posto" casava dentro de "im-posto" (IOF virava Combustível)
 
 
 def _tem_termo(texto_norm: str, termos: list[str]) -> bool:
@@ -264,6 +264,9 @@ async def categorizar_gasto_hibrido(
         logger.info(f"Camada 0.9 (Intermediador de pagamento) — sem loja identificável: '{descricao}' -> A classificar")
         return A_CLASSIFICAR
 
+    # IOF (cartão, câmbio, empréstimo): "Pagamento de imposto Iof" não é posto de gasolina.
+    if re.search(r"(?<![a-z0-9])iof(?![a-z0-9])", desc_norm):
+        return "Tarifas e Juros", "IOF e Câmbio"
     # Camada 0.95: tributos e concessionárias que o texto do boleto já entrega (o boleto não diz "IPTU", mas diz "PREF MUN").
     # Sem isso, o modelo respondia "Moradia > Contas" e o gasto ia parar em Celular.
     if re.search(r"\b(iptu|prefeitura|pref\s*mun\w*)\b", desc_norm):
