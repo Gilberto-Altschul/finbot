@@ -271,7 +271,7 @@ async def categorizar_gasto_hibrido(
     # Sem isso, o modelo respondia "Moradia > Contas" e o gasto ia parar em Celular.
     if re.search(r"\b(iptu|prefeitura|pref\s*mun\w*)\b", desc_norm):
         return "Impostos", "IPTU"
-    if re.search(r"\b(enel|sabesp|comgas|naturgy|cpfl|elektro|energisa|cemig|copel|equatorial)\b", desc_norm):
+    if re.search(r"\b(enel|eletropaulo|sabesp|comgas|companhia\s+de\s+gas|naturgy|cpfl|elektro|energisa|cemig|copel|equatorial)\b", desc_norm):
         return "Moradia", "Energia, Água e Gás"
     # "MERCADOCAR" é centro automotivo: a keyword "mercado" (Alimentação) casava por substring dentro do nome.
     if re.search(r"mercado\s*car\b", desc_norm):
