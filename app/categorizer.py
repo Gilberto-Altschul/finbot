@@ -178,6 +178,21 @@ _RUIDO_PROCESSADORA = {
 }
 
 
+def regra_fixa(desc_norm: str) -> tuple[str, str] | None:
+    """Categoria inequívoca pelo texto (tributos e concessionárias). Vale antes de qualquer histórico aprendido:
+    uma resposta errada no Revisar não pode mandar a conta de luz para Celular nos meses seguintes."""
+    # IOF (cartão, câmbio, empréstimo): "Pagamento de imposto Iof" não é posto de gasolina.
+    if re.search(r"(?<![a-z0-9])iof(?![a-z0-9])", desc_norm):
+        return "Tarifas e Juros", "IOF e Câmbio"
+    # Tributos e concessionárias que o texto do boleto já entrega (o boleto não diz "IPTU", mas diz "PREF MUN").
+    # Sem isso, o modelo respondia "Moradia > Contas" e o gasto ia parar em Celular.
+    if re.search(r"\b(iptu|prefeitura|pref\s*mun\w*)\b", desc_norm):
+        return "Impostos", "IPTU"
+    if re.search(r"\b(enel|eletropaulo|sabesp|comgas|companhia\s+de\s+gas|naturgy|cpfl|elektro|energisa|cemig|copel|equatorial)\b", desc_norm):
+        return "Moradia", "Energia, Água e Gás"
+    return None
+
+
 def so_intermediario(desc_norm: str) -> bool:
     """True se a descrição tem uma processadora de pagamento e nada além de palavras genéricas, ou se é um estabelecimento
     que deve cair SEMPRE na revisão (merchant.sempre_perguntar, ex.: terminais da Perto)."""
@@ -264,15 +279,10 @@ async def categorizar_gasto_hibrido(
         logger.info(f"Camada 0.9 (Intermediador de pagamento) — sem loja identificável: '{descricao}' -> A classificar")
         return A_CLASSIFICAR
 
-    # IOF (cartão, câmbio, empréstimo): "Pagamento de imposto Iof" não é posto de gasolina.
-    if re.search(r"(?<![a-z0-9])iof(?![a-z0-9])", desc_norm):
-        return "Tarifas e Juros", "IOF e Câmbio"
-    # Camada 0.95: tributos e concessionárias que o texto do boleto já entrega (o boleto não diz "IPTU", mas diz "PREF MUN").
-    # Sem isso, o modelo respondia "Moradia > Contas" e o gasto ia parar em Celular.
-    if re.search(r"\b(iptu|prefeitura|pref\s*mun\w*)\b", desc_norm):
-        return "Impostos", "IPTU"
-    if re.search(r"\b(enel|eletropaulo|sabesp|comgas|companhia\s+de\s+gas|naturgy|cpfl|elektro|energisa|cemig|copel|equatorial)\b", desc_norm):
-        return "Moradia", "Energia, Água e Gás"
+    # Regras fixas (IOF, IPTU, concessionárias): categoria inequívoca pelo texto. O classificador também as aplica ANTES do histórico.
+    fixa = regra_fixa(desc_norm)
+    if fixa:
+        return fixa
     # "MERCADOCAR" é centro automotivo: a keyword "mercado" (Alimentação) casava por substring dentro do nome.
     if re.search(r"mercado\s*car\b", desc_norm):
         return "Transporte", "Manutenção do Veículo"

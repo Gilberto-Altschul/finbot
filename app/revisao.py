@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 import app.database as db
-from app.merchant import normalizar_merchant, sempre_perguntar
+from app.merchant import normalizar_merchant, sempre_perguntar, chave_generica
 from app.merchant_stats import ler_historico, registrar_resposta, MIN_AMOSTRAS
 from app.taxonomia import A_CLASSIFICAR
 
@@ -50,7 +50,7 @@ def agrupar_pendentes(rows: list[dict], pulados: set[str] | None = None) -> list
     grupos: dict[str, Grupo] = {}
     for r in rows:
         mk = r.get("merchant_key") or normalizar_merchant(r.get("description", ""))
-        if not mk.startswith("sempre:") and sempre_perguntar(r.get("description", "")):
+        if not mk.startswith("sempre:") and not mk.startswith("familia:") and (sempre_perguntar(r.get("description", "")) or chave_generica(mk)):
             mk = "sempre:" + mk          # lançamento antigo, de antes da regra: também é decidido um a um
         familia = mk.startswith("familia:")
         key = f"tx:{r['id']}" if (familia or mk.startswith("sempre:")) else mk

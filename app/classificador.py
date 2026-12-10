@@ -4,7 +4,7 @@
 import re
 from dataclasses import dataclass, field
 
-from app.merchant import normalizar_merchant, familia_ambigua
+from app.merchant import normalizar_merchant, familia_ambigua, chave_generica
 from app.taxonomia import A_CLASSIFICAR, COMPRAS_ONLINE
 from app.merchant_stats import (
     Historico, e_consistente, ler_historico, ler_historico_destinatario, chave_familia, MIN_AMOSTRAS, MIN_AMOSTRAS_FAMILIA,
@@ -102,9 +102,14 @@ async def _classificar_base(user_phone: str, descricao: str,
     from app.utils import _normalize
     if so_intermediario(_normalize(descricao)):
         return Decisao(A_CLASSIFICAR[0], A_CLASSIFICAR[1], "revisar", CONF_NENHUMA, SEMPRE + merchant_key, [])
+    # Regra fixa (concessionária, IPTU, IOF): vale antes do histórico, para um erro de resposta antigo não se repetir todo mês.
+    from app.categorizer import regra_fixa
+    fixa = regra_fixa(_normalize(descricao))
+    if fixa:
+        return Decisao(fixa[0], fixa[1], "auto", CONF_REGRA, merchant_key, [fixa])
     familia = familia_ambigua(descricao)
     hist_familia = ler_historico(user_phone, chave_familia(familia)) if familia else Historico()
-    hist_merchant = Historico() if familia else ler_historico(user_phone, merchant_key)
+    hist_merchant = Historico() if (familia or chave_generica(merchant_key)) else ler_historico(user_phone, merchant_key)
     if not familia and not hist_merchant.total and eh_transferencia_para_pessoa(descricao):
         hist_merchant = ler_historico_destinatario(user_phone, merchant_key)   # nome cortado pelo banco: busca por prefixo
 

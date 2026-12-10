@@ -91,6 +91,18 @@ def sempre_perguntar(descricao: str) -> bool:
     return any(re.search(rf"(?<![a-z0-9]){p}(?![a-z0-9])", s) for p in _SEMPRE_PERGUNTAR + _termos_sempre_perguntar_extra())
 
 
+_PALAVRAS_GENERICAS = {"pagamento", "pag", "de", "do", "da", "pix", "qr", "code", "boleto", "compra", "debito", "credito",
+                       "transferencia", "transf", "enviada", "enviado", "recebida", "recebido", "ted", "doc", "efetuado",
+                       "para", "via", "em", "saldo", "com", "a", "o", "e"}
+
+
+def chave_generica(merchant_key: str) -> bool:
+    """True se a chave só tem palavras de meio de pagamento ("pagamento de pix qr", "pagamento de boleto"): não diz quem
+    recebeu, então aprender uma resposta para ela contamina todos os pagamentos parecidos."""
+    toks = [t for t in re.sub(r"[^a-z0-9]+", " ", sem_acento((merchant_key or "").lower())).split() if not t.isdigit()]
+    return bool(toks) and all(t in _PALAVRAS_GENERICAS for t in toks)
+
+
 def contem_termo(texto_norm: str, termo_norm: str, palavra_inteira: bool = False) -> bool:
     """Substring por padrão; palavra inteira para termos curtos/perigosos ('bar', 'cea', 'amil')."""
     if palavra_inteira:
