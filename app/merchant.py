@@ -67,6 +67,8 @@ def familia_ambigua(descricao: str) -> str | None:
 # e a resposta não vira regra. Padrões já normalizados (sem acento, minúsculos, pontuação = espaço).
 _SEMPRE_PERGUNTAR = [
     r"perto\s+s\s*a",     # "PERTO S A PE.PERTO" (Perto S.A., automação/terminais), não confundir com "perto de casa"
+    r"tabeli(?:ao|onato)\w*",   # cartório/tabelionato: protesto, certidão, escritura, autenticação... cada um é de um tipo
+    r"cartorio\w*",
 ]
 
 
