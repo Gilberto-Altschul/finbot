@@ -25,6 +25,37 @@ logger = logging.getLogger(__name__)
 JANELA_TRAS_DIAS = 120   # padrão; conta corrente pode mudar com FINBOT_JANELA_DIAS (cartão nunca fica abaixo disto)
 
 
+def _deduplicar_salarios(user_phone: str, rows: list[dict]) -> None:
+    """O mesmo salário chega do Pluggy como "REMUNERACAO/SALARIO" e como "<PAGADOR>", com ids diferentes: grava só um (o do
+    pagador) para a renda não ser contada em dobro. Altera `rows` no lugar e nunca derruba a sincronização."""
+    try:
+        from app import creditos_futuros as cf
+        novas = [r for r in rows if r.get("transaction_type") == "income" and r.get("payment_method") != "credito"
+                 and cf._eh_salario(r)]
+        if not novas:
+            return
+        datas = [d for d in (cf._dia(r.get("purchase_date")) for r in novas) if d]
+        if not datas:
+            return
+        ini = (min(datas) - timedelta(days=cf.JANELA_SALARIO_DIAS)).isoformat()
+        fim = (max(datas) + timedelta(days=cf.JANELA_SALARIO_DIAS)).isoformat()
+        res = (db.get_db().table("finbot_expenses")
+               .select("id, amount, purchase_date, payment_method, pluggy_transaction_id, description, subcategory, account_id")
+               .ilike("user_phone", db._q(user_phone)).eq("transaction_type", "income")
+               .gte("purchase_date", ini).lte("purchase_date", fim).limit(300).execute())
+        existentes = [r for r in (res.data or []) if r.get("pluggy_transaction_id")]
+        mantidas, apagar = cf.salarios_duplicados(novas, existentes)
+        descartadas = [r for r in novas if r not in mantidas]
+        if apagar:
+            db.get_db().table("finbot_expenses").delete().in_("id", apagar).execute()
+        if descartadas or apagar:
+            ids_desc = {id(r) for r in descartadas}
+            rows[:] = [r for r in rows if id(r) not in ids_desc]
+            logger.info(f"Salário duplicado tratado: {len(descartadas)} não gravado(s), {len(apagar)} já gravado(s) removido(s).")
+    except Exception as e:
+        logger.warning(f"Não consegui checar salário duplicado ({e}).")
+
+
 def _limpar_creditos_futuros(user_phone: str, rows: list[dict]) -> None:
     """Remove a linha futura que o banco listava (ex.: salário de 30/11) quando o mesmo crédito chega de verdade
     antes, com outro id (28/11). Sem isso a renda é contada duas vezes. Nunca derruba a sincronização."""
@@ -875,6 +906,7 @@ class PluggyService:
                 if len(rows) != antes:
                     logger.info(f"Cartão {account_id}: {antes - len(rows)} lançamento(s) de faturas anteriores a {piso} não importados.")
 
+        _deduplicar_salarios(user_phone, rows)
         _limpar_creditos_futuros(user_phone, rows)
 
         # Contar ANTES: inserir_gastos_em_lote criptografa user_phone dentro das rows.
