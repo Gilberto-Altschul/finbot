@@ -868,8 +868,8 @@ class PluggyService:
                 "is_forecast": item["is_forecast"],
                 "account_id": account_id,
                 "merchant_key": dec.merchant_key,
-                # Receita nunca entra na fila de perguntas (a revisão só trata despesas)
-                "review_status": "auto" if tipo == "income" else dec.status,
+                # Receita só entra na fila quando a regra pede (Pix/TED de pessoa: reembolso, presente ou renda?)
+                "review_status": "auto" if tipo == "income" and dec.status != "revisar" else dec.status,
                 "confidence": dec.confidence,
             }
             if installment_of_final and installment_total_final and installment_total_final > 1:

@@ -160,4 +160,7 @@ def classificar_receita(descricao: str) -> Decisao:
             if any((t in palavras) if " " not in t else (t in _normalize(descricao or "")) for t in termos):
                 sub = nome
                 break
-    return Decisao("Receitas", sub, "auto", CONF_REGRA, normalizar_merchant(descricao or ""), [])
+    # Pix/TED de pessoa, sem nada que diga o que é: pode ser reembolso (o pai devolvendo uma compra), presente ou renda.
+    # Só o usuário sabe: vai para o Revisar com opções de entrada. Rendimento, salário, estorno etc. seguem automáticos.
+    status = "revisar" if sub == "Transferências de Terceiros" else "auto"
+    return Decisao("Receitas", sub, status, CONF_REGRA, normalizar_merchant(descricao or ""), [])

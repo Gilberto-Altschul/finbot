@@ -178,6 +178,15 @@ _RUIDO_PROCESSADORA = {
 }
 
 
+def texto_para_keyword(desc_norm: str) -> str:
+    """Texto que a Camada 2 compara com as keywords de subcategoria.
+    - "sem juros" NEGA "juros".
+    - Palavras de meio de pagamento não dizem o que foi comprado e escondem keywords por substring: "game" (Jogos) casava
+      dentro de "paGAMEnto", e qualquer "Pagamento de ..." virava Jogos e Hobbies."""
+    t = re.sub(r"\b(sem|s/)\s*juros\b", " ", desc_norm)
+    return re.sub(r"\b(pagamentos?|efetuad[oa]|transferencia|enviada)\b", " ", t)
+
+
 def regra_fixa(desc_norm: str) -> tuple[str, str] | None:
     """Categoria inequívoca pelo texto (tributos e concessionárias). Vale antes de qualquer histórico aprendido:
     uma resposta errada no Revisar não pode mandar a conta de luz para Celular nos meses seguintes."""
@@ -289,7 +298,7 @@ async def categorizar_gasto_hibrido(
 
     # "sem juros" NEGA "juros": "Compra a Vista sem Juros MasterCard" é compra comum, não tarifa. Sem isso, a keyword "juros"
     # (Tarifas e Juros) casava por substring e ainda ensinava o merchant errado. Só a Camada 2 usa o texto limpo.
-    desc_kw = re.sub(r"\b(sem|s/)\s*juros\b", " ", desc_norm)
+    desc_kw = texto_para_keyword(desc_norm)
 
     # Camada 1: Tem CATEGORIA já aprendida para esse Merchant?
     # Se além da categoria já existe uma subcategoria-dica de uma resolução

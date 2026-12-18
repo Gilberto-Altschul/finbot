@@ -35,10 +35,19 @@ class Grupo:
     datas: list[str] = field(default_factory=list)   # purchase_date (YYYY-MM-DD) de cada lançamento
     contas: list[str] = field(default_factory=list)  # account_id de cada lançamento (None/ausente = digitado à mão)
     origens: list[str] = field(default_factory=list) # nomes das contas, já resolvidos (ex.: "Nubank cartão")
+    entrada: bool = False     # Pix/TED recebido: a pergunta é "o que foi essa entrada?", com opções próprias
 
     @property
     def n(self) -> int:
         return len(self.ids)
+
+
+# Opções de uma ENTRADA (Pix/TED recebido de pessoa). Só estas valem: palavra de gasto ("mercado") não pode virar categoria de receita.
+OPCOES_ENTRADA: list[tuple[str, str]] = [
+    ("Receitas", "Reembolso e Estorno"),   # devolveram um gasto meu: compensa a compra (reembolsos.parear)
+    ("Receitas", "Outras Receitas"),       # presente, venda, empréstimo recebido...
+    ("Receitas", "Freelance e Bônus"),     # renda extra de trabalho
+]
 
 
 # ── Lógica pura ──────────────────────────────────────────────────────────────
@@ -50,6 +59,18 @@ def agrupar_pendentes(rows: list[dict], pulados: set[str] | None = None) -> list
     grupos: dict[str, Grupo] = {}
     for r in rows:
         mk = r.get("merchant_key") or normalizar_merchant(r.get("description", ""))
+        if r.get("transaction_type") == "income":
+            # Entrada: cada uma é decidida sozinha e a resposta não vira regra (o mesmo remetente pode devolver uma compra num mês e dar um presente no outro).
+            g = Grupo(key=f"tx:{r['id']}", learn_key="sempre:" + mk.removeprefix("sempre:"), ids=[r["id"]],
+                      descricao=r.get("description", ""), total=float(r.get("amount") or 0),
+                      atual=(r.get("category") or "Receitas", r.get("subcategory") or "Outras Receitas"), entrada=True)
+            if r.get("purchase_date"):
+                g.datas.append(str(r["purchase_date"])[:10])
+            if r.get("account_id"):
+                g.contas.append(r["account_id"])
+            if g.key not in pulados:
+                grupos[g.key] = g
+            continue
         if not mk.startswith("sempre:") and not mk.startswith("familia:") and (sempre_perguntar(r.get("description", "")) or chave_generica(mk)):
             mk = "sempre:" + mk          # lançamento antigo, de antes da regra: também é decidido um a um
         familia = mk.startswith("familia:")
@@ -71,6 +92,8 @@ def agrupar_pendentes(rows: list[dict], pulados: set[str] | None = None) -> list
 
 def montar_opcoes(g: Grupo, ranking: list[tuple[str, str, int]]) -> list[tuple[str, str]]:
     """Até 3 botões: primeiro o que ELE já usou nesse lugar, depois o palpite do sistema."""
+    if g.entrada:
+        return list(OPCOES_ENTRADA)
     ops = [(c, s) for c, s, _ in ranking]
     if g.atual != A_CLASSIFICAR and g.atual not in ops:
         ops.append(g.atual)
@@ -132,6 +155,12 @@ def _nomes_das_contas(user_phone: str) -> dict[str, str]:
 
 
 def texto_pergunta(g: Grupo, opcoes: list[tuple[str, str]]) -> str:
+    if g.entrada:
+        linhas = [f"💰 Entrada: {cabeca_pergunta(g)}", "O que foi isso?", ""]
+        for i, (c, s) in enumerate(opcoes, 1):
+            linhas.append(f"*{i}* · {s}")
+        linhas.append("*0* · pular")
+        return "\n".join(linhas)
     linhas = [f"🤔 {cabeca_pergunta(g)}", ""]
     for i, (c, s) in enumerate(opcoes, 1):
         linhas.append(f"*{i}* · {c} › {s}")
@@ -234,9 +263,11 @@ def status_atual(user_phone: str) -> str | None:
 
 def _buscar_pendentes(user_phone: str) -> list[dict]:
     res = (db.get_db().table("finbot_expenses")
-           .select("id, description, amount, merchant_key, category, subcategory, purchase_date, account_id")
+           .select("id, description, amount, merchant_key, category, subcategory, purchase_date, account_id, transaction_type")
            .ilike("user_phone", db._q(user_phone))
-           .eq("review_status", "revisar").eq("transaction_type", "expense")
+           .eq("review_status", "revisar")
+           # despesas, e entradas que o banco manteve como receita (Pix da própria conta/alias vira transferência e não pergunta)
+           .or_("transaction_type.eq.expense,and(transaction_type.eq.income,movement.eq.income)")
            .limit(1000).execute())
     return res.data or []
 
@@ -260,7 +291,7 @@ def iniciar(user_phone: str, faltam: int = PERGUNTAS_POR_SESSAO, pulados: list[s
     texto = texto_pergunta(g, ops)
     cabeca = cabeca_pergunta(g)
     _salvar_estado(user_phone, {
-        "key": g.key, "learn_key": g.learn_key, "ids": g.ids, "familia": g.familia,
+        "key": g.key, "learn_key": g.learn_key, "ids": g.ids, "familia": g.familia, "entrada": g.entrada,
         "opcoes": [list(o) for o in ops], "faltam": faltam, "pulados": pulados or [],
         "qid": uuid.uuid4().hex[:6], "texto": texto, "cabeca": cabeca,
     })
@@ -296,8 +327,9 @@ def _como_inteiro(v) -> int | None:
         return None
 
 
-def aplicar_classificacao(user_phone: str, ids_brutos: list, learn_key: str, familia: bool, cat: str, sub: str) -> None:
-    """Grava a categoria nos lançamentos (confirmados) e ensina o estabelecimento. Usada pelo WhatsApp e pelo painel."""
+def aplicar_classificacao(user_phone: str, ids_brutos: list, learn_key: str, familia: bool, cat: str, sub: str) -> list[str]:
+    """Grava a categoria nos lançamentos (confirmados) e ensina o estabelecimento. Usada pelo WhatsApp e pelo painel.
+    Devolve avisos para o usuário (hoje: o resultado de ligar um reembolso à compra original)."""
     peso = 1 if familia else MIN_AMOSTRAS   # marketplace precisa se repetir; o resto aprende de 1 resposta
     etapa = "buscar subcategoria"
     sub_id = None
@@ -314,9 +346,18 @@ def aplicar_classificacao(user_phone: str, ids_brutos: list, learn_key: str, fam
     except Exception as exc:
         raise RuntimeError(f"etapa '{etapa}' ({cat}/{sub}, sub_id={sub_id if etapa != 'buscar subcategoria' else '?'}, "
                            f"ids={list(ids_brutos)[:5]}): {exc}") from exc
+    avisos: list[str] = []
+    if cat == "Receitas" and sub == "Reembolso e Estorno":
+        from app import reembolsos
+        for i in (_como_inteiro(x) for x in ids_brutos):
+            if i:
+                aviso = reembolsos.parear(user_phone, i)
+                if aviso:
+                    avisos.append(aviso)
     if learn_key.startswith("sempre:"):
-        return   # cada pagamento é decisão do usuário: a resposta vale só para este lançamento e não vira regra
+        return avisos   # cada pagamento é decisão do usuário: a resposta vale só para este lançamento e não vira regra
     registrar_resposta(user_phone, learn_key, cat, sub, peso)
+    return avisos
 
 
 def responder(user_phone: str, texto: str) -> str:
@@ -335,10 +376,14 @@ def responder(user_phone: str, texto: str) -> str:
         return proxima or "Ok, deixei para depois. ✅"
 
     cat, sub = escolha
-    aplicar_classificacao(user_phone, est["ids"], est["learn_key"], est["familia"], cat, sub)
+    if est.get("entrada") and cat != "Receitas":
+        return "Essa entrada é dinheiro que recebi: responda *1*, *2*, *3* ou *0* para pular."
+    avisos = aplicar_classificacao(user_phone, est["ids"], est["learn_key"], est["familia"], cat, sub)
 
     n = len(est["ids"])
     confirmacao = f"✅ Anotado: {cat} › {sub}." + (f" Reclassifiquei {n} lançamentos." if n > 1 else "")
+    if avisos:
+        confirmacao += "\n" + "\n".join(avisos)
     proxima = iniciar(user_phone, est["faltam"] - 1, est["pulados"])
     return f"{confirmacao}\n\n{proxima}" if proxima else confirmacao + " Tudo revisado! 🎉"
 
@@ -385,5 +430,7 @@ def confirmar_para_painel(user_phone: str, key: str, cat: str, sub: str) -> dict
     ops = {tuple(o) for o in montar_opcoes(g, ler_historico(user_phone, g.learn_key).ranking)}
     if (cat, sub) == A_CLASSIFICAR or ((cat, sub) not in VALIDAS and (cat, sub) not in ops):
         return {"ok": False, "motivo": "categoria_invalida"}
-    aplicar_classificacao(user_phone, g.ids, g.learn_key, g.familia, cat, sub)
-    return {"ok": True, "reclassificados": g.n, "restantes_lancamentos": len(rows) - g.n}
+    if g.entrada and cat != "Receitas":
+        return {"ok": False, "motivo": "categoria_invalida"}
+    avisos = aplicar_classificacao(user_phone, g.ids, g.learn_key, g.familia, cat, sub)
+    return {"ok": True, "reclassificados": g.n, "restantes_lancamentos": len(rows) - g.n, "avisos": avisos}
